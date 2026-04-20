@@ -1,0 +1,157 @@
+# Gaze-Supervised mDeBERTa (Español)
+
+Pre-entrenamiento self-supervised de `mDeBERTa-v3-base` sobre texto en español, con **supervisión adicional de scanpaths** de lectores reales obtenidos de un corpus de eye-tracking.
+
+Adapta el método del paper *"Fine-Tuning Pre-Trained Language Models with Gaze Supervision"* (Deng et al., ACL 2024) a:
+- **Idioma español** (en vez de inglés).
+- **Objetivo MLM self-supervised** (en vez de fine-tuning en GLUE).
+- **Datos reales de scanpaths** de lectores humanos (en vez del scanpath sintético de Eyettention).
+
+## Arquitectura
+
+```
+Tokens con 15% enmascarados (orden original)
+           │
+           ▼
+      mDeBERTa-v3
+           │
+    last_hidden_state
+     ┌─────┴─────┐
+     │           │
+  Rama         Rama scanpath
+  estándar     (reordena por fijaciones → GRU → des-reordena)
+     │           │
+     ▼           ▼
+   MLM head    MLM head (compartida)
+     │           │
+     ▼           ▼
+  L_mlm_std   L_mlm_scanpath
+           │
+           ▼
+   L = L_std + λ · L_scanpath   (+ λ₂ · L_fixprops en modo 2)
+```
+
+Durante inferencia solo se usa la rama estándar → el modelo resultante es un `mDeBERTa` compatible con cualquier tarea downstream.
+
+## Estructura del repo
+
+```
+.
+├── config.py                  # GazeMLMConfig (hiperparámetros)
+├── dataset.py                 # ScanpathMLMDataset + MLM masking collator
+├── model.py                   # GazeSupervisedMLMDeberta + GRU scanpath
+├── trainer.py                 # HF Trainer extendido (losses, perplexity)
+├── train.py                   # entrypoint principal
+├── preprocess_scanpaths.py    # raw texts/+scanpaths/ → data/processed_scanpaths.json
+├── utils.py                   # seed, split_data, count_params
+├── summary.py                 # curvas de loss + summary.txt al finalizar
+├── run_train.sh               # entry point para correr en servidor SSH
+├── requirements.txt
+└── data/
+    ├── train.json             # 79,145 muestras
+    ├── val.json               #  9,885 muestras
+    ├── test.json              #  9,914 muestras
+    └── {train,val,test}_tiny.json   # 60 muestras c/u (smoke test)
+```
+
+## Instalación
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+## Uso
+
+### 1. Smoke test (2 épocas, dataset tiny — verifica que todo corre)
+
+```bash
+python train.py \
+    --train_file data/train_tiny.json \
+    --val_file   data/val_tiny.json \
+    --test_file  data/test_tiny.json \
+    --output_dir result/smoke \
+    --num_epochs 2 \
+    --batch_size 8 \
+    --fp16 False
+```
+
+### 2. Entrenamiento completo (dataset real)
+
+```bash
+./run_train.sh
+```
+
+o directamente:
+
+```bash
+python train.py \
+    --train_file data/train.json \
+    --val_file   data/val.json \
+    --test_file  data/test.json \
+    --output_dir result/mlm_gaze \
+    --mode 1 \
+    --num_epochs 20 \
+    --batch_size 32 \
+    --learning_rate 2e-5 \
+    --lambda_scanpath 0.5 \
+    --fp16 True
+```
+
+### 3. Lanzamiento en servidor SSH (no muere al desconectarse)
+
+```bash
+mkdir -p logs
+nohup ./run_train.sh > logs/train.log 2>&1 &
+echo "PID: $!"
+tail -f logs/train.log
+```
+
+Variables de entorno que podés sobreescribir:
+
+| Variable     | Default                         |
+|--------------|---------------------------------|
+| `DATA_DIR`   | `data`                          |
+| `OUTPUT_DIR` | `result/mlm_gaze`               |
+| `MODEL_NAME` | `microsoft/mdeberta-v3-base`    |
+| `MODE`       | `1` (2 = agrega fixation-prop head) |
+| `SEED`       | `42`                            |
+
+## Salida del entrenamiento
+
+Al finalizar, `summary.py` genera en `OUTPUT_DIR/`:
+
+- `model.safetensors` — **mejor modelo** (menor perplexity en val, ya cargado al final)
+- `training_curves.png` — gráfico de **train / val loss** por época + componentes
+- `summary.txt` — configuración + métricas finales + ruta del mejor checkpoint
+- `curves.json` — pares (epoch, loss) en bruto por si querés replotear
+- `{train,eval,test}_results.json` — métricas estándar de HF Trainer
+
+## Modos de entrenamiento
+
+- **Mode 1** (default): `L = L_mlm_std + 0.5 · L_mlm_scanpath`
+- **Mode 2**: agrega cabeza de propiedades de fijación (`num_fixations log1p` + `has_regression`)
+  `L = L_mlm_std + 0.5 · L_mlm_scanpath + 0.3 · L_fixprops`
+
+Activar con `--mode 2`.
+
+## División de datos
+
+`data/{train,val,test}.json` están estratificados por `text_name` (cada uno de los 20 textos del corpus aparece en las tres particiones en proporción 80/10/10, `seed=42`). Muestras, no sujetos — un mismo lector puede aparecer en train y test. Para una división por sujetos, ver `utils.split_data(stratify_field=...)`.
+
+## Re-preprocesar desde datos crudos
+
+El repo incluye `data/*.json` ya preprocesados. Si querés regenerarlos desde los scanpaths crudos (no incluidos en este repo):
+
+```bash
+python preprocess_scanpaths.py \
+    --texts_dir     ../texts \
+    --scanpath_dir  ../scanpaths \
+    --output_path   data/processed_scanpaths.json
+
+python utils.py \
+    --data_path     data/processed_scanpaths.json \
+    --output_dir    data/ \
+    --stratify_field text_name
+```

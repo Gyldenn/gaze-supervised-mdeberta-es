@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Training artifacts
+result/
+logs/
+wandb/
+runs/
+
+# Intermediate preprocess output (regenerable)
+data/processed_scanpaths.json
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Scratch
+*.log
+*.tmp
+scratch/
+
+# Notebooks legacy (migrado a .py)
+*.ipynb
