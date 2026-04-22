@@ -131,10 +131,43 @@ Al finalizar, `summary.py` genera en `OUTPUT_DIR/`:
 ## Modos de entrenamiento
 
 - **Mode 1** (default): `L = L_mlm_std + 0.5 · L_mlm_scanpath`
-- **Mode 2**: agrega cabeza de propiedades de fijación (`num_fixations log1p` + `has_regression`)
-  `L = L_mlm_std + 0.5 · L_mlm_scanpath + 0.3 · L_fixprops`
+- **Mode 2**: agrega cabeza de propiedades de fijación → `L = L_mlm_std + 0.5 · L_mlm_scanpath + 0.3 · L_fixprops`
 
 Activar con `--mode 2`.
+
+### Selección de medidas de fixprops (modo 2)
+
+El corpus provee **11 medidas** de eye-tracking por palabra (archivo `fixations data/measures/`). Se incluyen todas en los JSON preprocesados; seleccionás cuáles usar como objetivo con `--fixprops_used`.
+
+| Medida | Descripción |
+|--------|-------------|
+| `FFD`  | First Fixation Duration |
+| `SFD`  | Single Fixation Duration |
+| `FPRT` | First Pass Reading Time (Gaze Duration) |
+| `RPD`  | Regression Path Duration |
+| `TFD`  | Total Fixation Duration |
+| `RRT`  | Re-Reading Time (RPD − FPRT) |
+| `SPRT` | Second Pass Reading Time |
+| `FC`   | Fixation Count |
+| `RC`   | Regression Count |
+| `LS`   | Likelihood of Skipping |
+| `RR`   | Regression Rate |
+
+Todas se tratan como objetivos continuos (MSE). Las medidas no acotadas (durations, counts) se normalizan con `log1p(|x|)·sign(x)`; `LS` y `RR` ya están en `[0,1]` y se dejan tal cual.
+
+Ejemplos:
+
+```bash
+# Default (4 medidas del paper original)
+python train.py --mode 2 --fixprops_used FFD TFD FC RR
+
+# Solo duraciones
+python train.py --mode 2 --fixprops_used FFD FPRT TFD
+
+# Las 11 disponibles
+python train.py --mode 2 \
+    --fixprops_used FFD SFD FPRT RPD TFD RRT SPRT FC RC LS RR
+```
 
 ## División de datos
 

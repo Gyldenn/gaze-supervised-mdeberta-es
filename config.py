@@ -1,6 +1,21 @@
 """Configuration dataclass for self-supervised gaze-supervised MLM training."""
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Optional, Tuple
+
+
+# Las 11 medidas de eye-tracking del corpus, en orden canónico. `fixprops_used`
+# debe ser un subconjunto de estos nombres (cualquier orden permitido).
+#   FFD  - First Fixation Duration
+#   SFD  - Single Fixation Duration
+#   FPRT - First Pass Reading Time / Gaze Duration
+#   RPD  - Regression Path Duration
+#   TFD  - Total Fixation Duration
+#   RRT  - Re-Reading Time (RPD − FPRT)
+#   SPRT - Second Pass Reading Time
+#   FC   - Fixation Count
+#   RC   - Regression Count
+#   LS   - Likelihood of Skipping
+#   RR   - Regression Rate
 
 
 @dataclass
@@ -19,9 +34,9 @@ class GazeMLMConfig:
     model_name: str = "microsoft/mdeberta-v3-base"
     mode: int = 1  # 1: MLM + scanpath branch. 2: + fixation-property head.
     gru_dropout: float = 0.1
-    lambda_scanpath: float = 0.5      # λ₁: weight of L_mlm_scanpath
-    lambda_fixprops: float = 0.3      # λ₂: weight of L_fixation_properties
-    unfixated_strategy: str = "exclude"  # "exclude" | "append" — how to handle tokens never fixated
+    lambda_scanpath: float = 0.5      # λ₁: peso de L_mlm_scanpath
+    lambda_fixprops: float = 0.3      # λ₂: peso de L_fixation_properties
+    unfixated_strategy: str = "exclude"  # "exclude" | "append"
 
     # ── Training ─────────────────────────────────────────────────────
     output_dir: str = "result/mlm_gaze"
@@ -39,10 +54,13 @@ class GazeMLMConfig:
     early_stopping_patience: int = 3
 
     # ── Fixation properties (mode 2) ─────────────────────────────────
-    # Order: [num_fixations (log1p), has_regression]. Our raw data lacks
-    # per-fixation durations (fix_dur is always 0), so duration channels
-    # are dropped entirely.
-    num_fixprops: int = 2
-    # Per-property loss weights; has_regression (last) uses BCE, num_fix uses MSE.
-    fixprop_weights: tuple = field(default_factory=lambda: (1.0, 1.0))
+    # Subconjunto de las 11 medidas del corpus a usar como objetivo de la
+    # cabeza fixprops. Default = las 4 del paper original (FFD, TFD, FC, RR).
+    # Podés pasar cualquier subset por CLI con `--fixprops_used FFD TFD FC RR`.
+    fixprops_used: Tuple[str, ...] = field(
+        default_factory=lambda: ("FFD", "TFD", "FC", "RR")
+    )
+    # Pesos por canal de pérdida (uno por cada medida en fixprops_used).
+    # Si es None o longitud 0, se usa peso 1.0 para todos.
+    fixprop_weights: Optional[Tuple[float, ...]] = None
     normalize_fixprops: bool = True

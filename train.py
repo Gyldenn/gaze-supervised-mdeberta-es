@@ -39,6 +39,17 @@ def parse_args() -> GazeMLMConfig:
     for f, v in asdict(default).items():
         if isinstance(v, bool):
             parser.add_argument(f"--{f}", type=lambda x: x.lower() == "true", default=v)
+        elif f == "fixprops_used":
+            # Lista de nombres de medidas (strings), no floats
+            parser.add_argument(f"--{f}", type=str, nargs="+", default=list(v) if v else None)
+        elif f == "fixprop_weights":
+            # None permitido; si se pasa, floats
+            parser.add_argument(
+                f"--{f}",
+                type=float,
+                nargs="+",
+                default=list(v) if v else None,
+            )
         elif isinstance(v, (tuple, list)):
             parser.add_argument(f"--{f}", type=float, nargs="+", default=list(v))
         elif v is None:
@@ -48,7 +59,9 @@ def parse_args() -> GazeMLMConfig:
     ns = parser.parse_args()
 
     cfg = GazeMLMConfig(**vars(ns))
-    if isinstance(cfg.fixprop_weights, list):
+    if cfg.fixprops_used is not None and not isinstance(cfg.fixprops_used, tuple):
+        cfg.fixprops_used = tuple(cfg.fixprops_used)
+    if cfg.fixprop_weights is not None and not isinstance(cfg.fixprop_weights, tuple):
         cfg.fixprop_weights = tuple(cfg.fixprop_weights)
     return cfg
 
@@ -69,32 +82,21 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(cfg.model_name)
 
     logger.info("Loading datasets...")
-    train_dataset = ScanpathMLMDataset(
-        data_path=cfg.train_file,
+    ds_kwargs = dict(
         tokenizer=tokenizer,
         max_seq_length=cfg.max_seq_length,
         max_scanpath_length=cfg.max_scanpath_length,
         normalize_fixprops=cfg.normalize_fixprops,
         unfixated_strategy=cfg.unfixated_strategy,
+        fixprops_used=cfg.fixprops_used,
     )
-    val_dataset = ScanpathMLMDataset(
-        data_path=cfg.val_file,
-        tokenizer=tokenizer,
-        max_seq_length=cfg.max_seq_length,
-        max_scanpath_length=cfg.max_scanpath_length,
-        normalize_fixprops=cfg.normalize_fixprops,
-        unfixated_strategy=cfg.unfixated_strategy,
-    )
+    train_dataset = ScanpathMLMDataset(data_path=cfg.train_file, **ds_kwargs)
+    val_dataset = ScanpathMLMDataset(data_path=cfg.val_file, **ds_kwargs)
     test_dataset = None
     if cfg.test_file and os.path.exists(cfg.test_file):
-        test_dataset = ScanpathMLMDataset(
-            data_path=cfg.test_file,
-            tokenizer=tokenizer,
-            max_seq_length=cfg.max_seq_length,
-            max_scanpath_length=cfg.max_scanpath_length,
-            normalize_fixprops=cfg.normalize_fixprops,
-            unfixated_strategy=cfg.unfixated_strategy,
-        )
+        test_dataset = ScanpathMLMDataset(data_path=cfg.test_file, **ds_kwargs)
+
+    num_fixprops = train_dataset.num_fixprops
 
     logger.info(f"Loading base model: {cfg.model_name}")
     hf_config = AutoConfig.from_pretrained(cfg.model_name)
@@ -104,7 +106,7 @@ def main():
         mode=cfg.mode,
         lambda_scanpath=cfg.lambda_scanpath,
         lambda_fixprops=cfg.lambda_fixprops,
-        num_fixprops=cfg.num_fixprops,
+        num_fixprops=num_fixprops,
         fixprop_weights=cfg.fixprop_weights,
     )
     model.add_scanpath_module(dropout=cfg.gru_dropout)

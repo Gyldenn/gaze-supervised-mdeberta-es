@@ -48,6 +48,13 @@ for f in "$DATA_DIR/train.json" "$DATA_DIR/val.json"; do
 done
 
 # --- Entrenar ---
+#
+# Para cambiar las medidas de fixprops usadas en modo 2, setear FIXPROPS
+# como string separado por espacios. Las 11 disponibles son:
+#   FFD SFD FPRT RPD TFD RRT SPRT FC RC LS RR
+# Default: las 4 del paper original (FFD TFD FC RR).
+FIXPROPS="${FIXPROPS:-FFD TFD FC RR}"
+
 python train.py \
     --train_file          "$DATA_DIR/train.json" \
     --val_file            "$DATA_DIR/val.json" \
@@ -60,8 +67,7 @@ python train.py \
     --mlm_probability     0.15 \
     --lambda_scanpath     0.5 \
     --lambda_fixprops     0.3 \
-    --num_fixprops        2 \
-    --fixprop_weights     1.0 1.0 \
+    --fixprops_used       $FIXPROPS \
     --gru_dropout         0.1 \
     --unfixated_strategy  exclude \
     --normalize_fixprops  True \

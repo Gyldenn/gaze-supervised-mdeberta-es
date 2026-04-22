@@ -113,8 +113,8 @@ class GazeSupervisedMLMDeberta(DebertaV2PreTrainedModel):
         mode: int = 1,
         lambda_scanpath: float = 0.5,
         lambda_fixprops: float = 0.3,
-        num_fixprops: int = 2,
-        fixprop_weights: tuple = (1.0, 1.0),
+        num_fixprops: int = 4,
+        fixprop_weights: Optional[tuple] = None,
     ):
         super().__init__(config)
         self.mode = mode
@@ -123,7 +123,14 @@ class GazeSupervisedMLMDeberta(DebertaV2PreTrainedModel):
         self.num_fixprops = num_fixprops
         # Store as a plain tuple — a register_buffer here gets zeroed by
         # post_init()'s weight init in some transformers versions.
-        self.fixprop_weights = tuple(float(w) for w in fixprop_weights)
+        if fixprop_weights is None or len(fixprop_weights) == 0:
+            self.fixprop_weights = tuple(1.0 for _ in range(num_fixprops))
+        else:
+            assert len(fixprop_weights) == num_fixprops, (
+                f"fixprop_weights len ({len(fixprop_weights)}) "
+                f"!= num_fixprops ({num_fixprops})"
+            )
+            self.fixprop_weights = tuple(float(w) for w in fixprop_weights)
 
         self.deberta = DebertaV2Model(config)
         self.cls = DebertaV2OnlyMLMHead(config)
@@ -229,8 +236,15 @@ class GazeSupervisedMLMDeberta(DebertaV2PreTrainedModel):
                 # Only compute loss on positions that are both masked AND fixated
                 sp_labels = labels.clone()
                 sp_labels[~fixated_mask] = -100
-                loss_mlm_scanpath = loss_fct(sp_logits.view(-1, vocab_size), sp_labels.view(-1))
-                total_loss = total_loss + self.lambda_scanpath * loss_mlm_scanpath
+                # Guard: si ningún token válido, CE da NaN (0/0 en la media).
+                if (sp_labels != -100).any():
+                    loss_mlm_scanpath = loss_fct(
+                        sp_logits.view(-1, vocab_size), sp_labels.view(-1)
+                    )
+                    total_loss = total_loss + self.lambda_scanpath * loss_mlm_scanpath
+                else:
+                    # Sin targets válidos — rama scanpath no aporta este batch.
+                    loss_mlm_scanpath = sp_logits.sum() * 0.0
 
         # ── Fixation-property head (mode 2, training only) ──
         use_fp = (
@@ -243,7 +257,7 @@ class GazeSupervisedMLMDeberta(DebertaV2PreTrainedModel):
         if use_fp:
             # Cast to the fixprop head's weight dtype for mixed-precision safety
             fp_dtype = self.fixprop_head.weight.dtype
-            fp_pred = self.fixprop_head(last_hidden.to(fp_dtype))  # (B, seq_len, num_fixprops)
+            fp_pred = self.fixprop_head(last_hidden.to(fp_dtype))  # (B, seq_len, K)
             fp_pred = fp_pred.to(torch.float32)
             fp_targets = fixprop_targets.to(torch.float32)
 
@@ -252,23 +266,15 @@ class GazeSupervisedMLMDeberta(DebertaV2PreTrainedModel):
             else:
                 fp_mask = fixprop_mask.to(torch.float32)
 
-            # First (num_fixprops-1) are regression targets -> MSE.
-            # Last target is binary (regression flag) -> BCE-with-logits.
+            # Todas las medidas seleccionadas son continuas -> MSE por canal.
             losses = []
             denom = fp_mask.sum().clamp(min=1.0)
-            for k in range(self.num_fixprops - 1):
+            for k in range(self.num_fixprops):
                 pred_k = fp_pred[..., k]
                 target_k = fp_targets[..., k]
                 sq = (pred_k - target_k) ** 2
                 loss_k = (sq * fp_mask).sum() / denom
                 losses.append(self.fixprop_weights[k] * loss_k)
-
-            k = self.num_fixprops - 1
-            pred_reg = fp_pred[..., k]
-            target_reg = fp_targets[..., k]
-            bce = F.binary_cross_entropy_with_logits(pred_reg, target_reg, reduction="none")
-            loss_reg = (bce * fp_mask).sum() / denom
-            losses.append(self.fixprop_weights[k] * loss_reg)
 
             loss_fixprops = torch.stack(losses).sum()
             total_loss = total_loss + self.lambda_fixprops * loss_fixprops

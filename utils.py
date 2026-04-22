@@ -42,6 +42,8 @@ def split_data(
 ) -> None:
     """Split preprocessed data into train/val/test.
 
+    Accepts both the new wrapper format ({fixprop_measures, samples}) and the
+    legacy plain-list format. Output files use the same wrapper if present.
     When ``stratify_field`` is provided, the split is performed independently
     within each group so each split sees every group in the same proportions.
     Pass ``None`` for a fully random split.
@@ -49,7 +51,14 @@ def split_data(
     assert abs(train_ratio + val_ratio + test_ratio - 1.0) < 1e-6
 
     with open(data_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+        raw = json.load(f)
+
+    if isinstance(raw, dict) and "samples" in raw:
+        data = raw["samples"]
+        metadata = {k: v for k, v in raw.items() if k != "samples"}
+    else:
+        data = raw
+        metadata = {}
 
     groups: dict = {}
     if stratify_field is None:
@@ -75,7 +84,12 @@ def split_data(
     for split_name, split_items in (("train", train), ("val", val), ("test", test)):
         path = os.path.join(output_dir, f"{split_name}.json")
         with open(path, "w", encoding="utf-8") as f:
-            json.dump(split_items, f, ensure_ascii=False)
+            if metadata:
+                out = dict(metadata)
+                out["samples"] = split_items
+                json.dump(out, f, ensure_ascii=False)
+            else:
+                json.dump(split_items, f, ensure_ascii=False)
         print(f"{split_name}: {len(split_items)} samples -> {path}")
 
 

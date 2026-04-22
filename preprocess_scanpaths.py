@@ -2,16 +2,20 @@
 Preprocesses raw scanpath data into MLM training format.
 
 Raw data layout:
-    texts/<title>                   -- plain text, original reading order (paragraph per line)
-    scanpaths/<title>/sub-XXX.json  -- JSONL, one entry per scanpath "line/sentence"
-        {"text": "words in fixation order", "fix_dur": [...]}  # fix_dur is ALWAYS zero -> ignored
+    texts/<title>                              -- plain text, original reading order
+    scanpaths/<title>/sub-XXX.json             -- JSONL, scanpath order per entry
+    fixations data/measures/<title>/sub-XXX.pkl  -- pandas DataFrame, per-word eye-tracking
+                                                  measures aligned to texts/<title>.split()
 
-For each subject entry, we reconstruct which span of the original text that
-entry covers (smallest contiguous window whose normalized words contain every
-unique scanpath word) and emit one training sample per entry.
+For each subject entry we reconstruct which span of the original text it
+covers (smallest contiguous window whose normalized words contain every
+unique scanpath word), then attach the 11 per-word fixation measures (FFD,
+SFD, FPRT, RPD, TFD, RRT, SPRT, FC, RC, LS, RR) from the measures DataFrame,
+aligned to `original_words` order (not scanpath order).
 
 Output (single JSON): list of records with
-    original_words, fixation_indices, text_name, text_id, entry_idx, subject_id
+    original_words, fixation_indices, fixprops (num_words, 11),
+    text_name, text_id, entry_idx, subject_id, window_start, window_end
 """
 import argparse
 import json
@@ -21,6 +25,16 @@ import unicodedata
 from collections import defaultdict
 from pathlib import Path
 from typing import Optional
+
+import numpy as np
+import pandas as pd
+
+
+# Orden canónico de las 11 medidas de eye-tracking. Se mantiene fijo en todo
+# el pipeline (preprocess → dataset → model).
+FIXPROP_MEASURES = ("FFD", "SFD", "FPRT", "RPD", "TFD", "RRT",
+                    "SPRT", "FC", "RC", "LS", "RR")
+NUM_FIXPROPS = len(FIXPROP_MEASURES)
 
 
 def normalize_word(w: str) -> str:
@@ -130,15 +144,55 @@ def load_original_words(text_path: Path) -> list:
     return raw.split()
 
 
+def load_subject_measures(measures_path: Path) -> Optional[pd.DataFrame]:
+    """Load per-word eye-tracking measures for one subject+text, or None if missing."""
+    if not measures_path.exists():
+        return None
+    df = pd.read_pickle(measures_path)
+    # Reindex por word_idx para poder slicear por rango luego
+    df = df.set_index("word_idx").sort_index()
+    return df
+
+
+def extract_window_fixprops(
+    df: Optional[pd.DataFrame],
+    window_start: int,
+    window_end: int,
+    num_words: int,
+) -> Optional[list]:
+    """Extract (num_words, NUM_FIXPROPS) array for the window, as plain lists.
+
+    Missing / NaN values become 0.0. Returns None if df is None.
+    """
+    if df is None:
+        return None
+    # Subset exactamente [window_start, window_end)
+    idx_range = range(window_start, window_end)
+    try:
+        sub = df.loc[list(idx_range), list(FIXPROP_MEASURES)].copy()
+    except KeyError:
+        # Alguna word_idx no aparece -> rellenar manualmente
+        sub = pd.DataFrame(index=list(idx_range), columns=list(FIXPROP_MEASURES), dtype=float)
+        for wi in idx_range:
+            if wi in df.index:
+                sub.loc[wi] = df.loc[wi, list(FIXPROP_MEASURES)].values
+    sub = sub.fillna(0.0).astype(float)
+    if len(sub) != num_words:
+        return None
+    return sub.values.tolist()
+
+
 def preprocess_all(
     texts_dir: str,
     scanpath_dir: str,
+    measures_dir: Optional[str],
     output_path: str,
     min_scanpath_len: int = 3,
     min_window_len: int = 3,
 ) -> list:
     texts_path = Path(texts_dir)
     scanpath_path = Path(scanpath_dir)
+    measures_path = Path(measures_dir) if measures_dir else None
 
     # Index original texts
     originals: dict = {}
@@ -154,6 +208,7 @@ def preprocess_all(
         "skipped_no_window": 0,
         "skipped_short_window": 0,
         "missing_text": 0,
+        "missing_measures": 0,
     }
 
     text_names = sorted(d.name for d in scanpath_path.iterdir() if d.is_dir())
@@ -173,6 +228,14 @@ def preprocess_all(
             subject_id = subj_file.stem
             with open(subj_file, "r", encoding="utf-8") as f:
                 entries = [json.loads(line) for line in f if line.strip()]
+
+            # Cargar medidas del sujeto para este texto (una sola vez por sujeto/texto)
+            subj_measures = None
+            if measures_path is not None:
+                mp = measures_path / text_name / f"{subject_id}.pkl"
+                subj_measures = load_subject_measures(mp)
+                if subj_measures is None:
+                    stats["missing_measures"] += 1
 
             cursor = 0
             for entry_idx, entry in enumerate(entries):
@@ -209,10 +272,15 @@ def preprocess_all(
 
                 cursor = right
 
+                fixprops = extract_window_fixprops(
+                    subj_measures, left, right, num_words=len(window_words)
+                )
+
                 processed.append(
                     {
                         "original_words": window_words,
                         "fixation_indices": fix_indices,
+                        "fixprops": fixprops,  # list (num_words, 11) o None
                         "text_name": text_name,
                         "text_id": text_idx,
                         "entry_idx": entry_idx,
@@ -227,10 +295,17 @@ def preprocess_all(
     for k, v in stats.items():
         print(f"  {k}: {v}")
     print(f"  unique texts with scanpaths: {len(text_names) - stats['missing_text']}")
+    print(f"  fixprop measures (ordered): {list(FIXPROP_MEASURES)}")
 
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+    # Metadatos globales junto con los samples para que dataset.py sepa
+    # el orden canónico de las columnas de fixprops.
+    output_obj = {
+        "fixprop_measures": list(FIXPROP_MEASURES),
+        "samples": processed,
+    }
     with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(processed, f, ensure_ascii=False)
+        json.dump(output_obj, f, ensure_ascii=False)
     print(f"  saved: {output_path} ({len(processed)} samples)")
     return processed
 
@@ -239,6 +314,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Preprocess real scanpath data for MLM training")
     parser.add_argument("--texts_dir", type=str, default="../texts")
     parser.add_argument("--scanpath_dir", type=str, default="../scanpaths")
+    parser.add_argument(
+        "--measures_dir",
+        type=str,
+        default="../fixations data/measures",
+        help="Carpeta con pkl de medidas por (texto, sujeto). Vacío = no adjuntar fixprops.",
+    )
     parser.add_argument("--output_path", type=str, default="data/processed_scanpaths.json")
     parser.add_argument("--min_scanpath_len", type=int, default=3)
     parser.add_argument("--min_window_len", type=int, default=3)
@@ -247,6 +328,7 @@ if __name__ == "__main__":
     preprocess_all(
         texts_dir=args.texts_dir,
         scanpath_dir=args.scanpath_dir,
+        measures_dir=args.measures_dir or None,
         output_path=args.output_path,
         min_scanpath_len=args.min_scanpath_len,
         min_window_len=args.min_window_len,
