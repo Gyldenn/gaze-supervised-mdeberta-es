@@ -131,9 +131,14 @@ Al finalizar, `summary.py` genera en `OUTPUT_DIR/`:
 ## Modos de entrenamiento
 
 - **Mode 1** (default): `L = L_mlm_std + 0.5 · L_mlm_scanpath`
-- **Mode 2**: agrega cabeza de propiedades de fijación → `L = L_mlm_std + 0.5 · L_mlm_scanpath + 0.3 · L_fixprops`
+  Reproduce el paper de Deng et al. (2024), adaptado a MLM.
+- **Mode 2** ⚠️ *extensión propia, no del paper*: agrega cabeza de propiedades de fijación → `L = L_mlm_std + 0.5 · L_mlm_scanpath + 0.3 · L_fixprops`
 
 Activar con `--mode 2`.
+
+> **Nota importante sobre el modo 2**
+>
+> Deng et al. (2024) ("Fine-Tuning Pre-Trained Language Models with Gaze Supervision", ACL 2024) **solo define dos pérdidas**: `L_standard + λ · L_scanpath`. La cabeza `fixprop_head` de este repo **no está en ese paper** — es una extensión experimental inspirada en trabajos previos de aprendizaje multitarea con señales de gaze como objetivo auxiliar (Klerke et al. 2016; Hollenstein et al. 2019). Si querés replicar el paper fielmente, usá siempre `--mode 1`.
 
 ### Selección de medidas de fixprops (modo 2)
 

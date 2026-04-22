@@ -6,12 +6,19 @@ Architecture (training):
     ├── Standard branch: last_hidden_state -> MLM head -> L_mlm_standard
     └── Scanpath branch: reorder last_hidden_state by fixation indices ->
                          GRU -> unreorder -> MLM head -> L_mlm_scanpath
-    (Mode 2) Fixation-property head: last_hidden_state -> Linear ->
-             (first_fix_dur, total_fix_dur, num_fix, has_regression) -> L_fixprops
+    (Mode 2, OWN extension — NOT from Deng et al. 2024) Fixation-property head:
+             last_hidden_state -> Linear -> K eye-tracking measures -> L_fixprops
 
     Total loss:
         Mode 1: L = L_mlm_standard + lambda_1 * L_mlm_scanpath
         Mode 2: L = L_mlm_standard + lambda_1 * L_mlm_scanpath + lambda_2 * L_fixprops
+
+Mode 1 reproduces Deng et al. (2024, ACL) adapted from sentence
+classification to MLM. Mode 2 is NOT in that paper — it is an experimental
+addition inspired by multi-task learning with per-word gaze features as
+auxiliary targets (Klerke et al. 2016; Hollenstein et al. 2019). All
+fixation-property channels are treated as continuous targets (MSE). The
+selected measures are controlled via the dataset's `fixprops_used`.
 
 During inference, only the standard branch is used -- the scanpath encoder
 and fixation-property head can be discarded.
