@@ -87,7 +87,6 @@ def main():
         max_seq_length=cfg.max_seq_length,
         max_scanpath_length=cfg.max_scanpath_length,
         normalize_fixprops=cfg.normalize_fixprops,
-        unfixated_strategy=cfg.unfixated_strategy,
         fixprops_used=cfg.fixprops_used,
     )
     train_dataset = ScanpathMLMDataset(data_path=cfg.train_file, **ds_kwargs)

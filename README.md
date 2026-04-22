@@ -128,6 +128,20 @@ Al finalizar, `summary.py` genera en `OUTPUT_DIR/`:
 - `curves.json` — pares (epoch, loss) en bruto por si querés replotear
 - `{train,eval,test}_results.json` — métricas estándar de HF Trainer
 
+## Masking
+
+**A partir de abril 2026** el MLM masking se restringe a **palabras fijadas** en el scanpath y usa **Whole-Word Masking** estricto:
+
+- 15% de las palabras del pool (solo las que aparecen en el scanpath del lector) son seleccionadas como candidatas a enmascarar.
+- Para cada palabra seleccionada, se aplica una única decisión 80/10/10 a nivel palabra:
+  - 80% → todos los subwords → `[MASK]`
+  - 10% → todos los subwords → tokens aleatorios
+  - 10% → sin cambios
+- Los tokens especiales (`[CLS]`, `[SEP]`, `[PAD]`) nunca entran al pool.
+- Las palabras no-fijadas nunca son enmascaradas ni entran al GRU scanpath.
+
+Ver [CHANGES.md](CHANGES.md) para la motivación, decisiones de diseño y detalles de implementación.
+
 ## Modos de entrenamiento
 
 - **Mode 1** (default): `L = L_mlm_std + 0.5 · L_mlm_scanpath`

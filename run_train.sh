@@ -69,7 +69,6 @@ python train.py \
     --lambda_fixprops     0.3 \
     --fixprops_used       $FIXPROPS \
     --gru_dropout         0.1 \
-    --unfixated_strategy  exclude \
     --normalize_fixprops  True \
     --num_epochs          20 \
     --batch_size          32 \

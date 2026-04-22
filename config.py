@@ -36,7 +36,6 @@ class GazeMLMConfig:
     gru_dropout: float = 0.1
     lambda_scanpath: float = 0.5      # λ₁: peso de L_mlm_scanpath
     lambda_fixprops: float = 0.3      # λ₂: peso de L_fixation_properties
-    unfixated_strategy: str = "exclude"  # "exclude" | "append"
 
     # ── Training ─────────────────────────────────────────────────────
     output_dir: str = "result/mlm_gaze"
