@@ -128,6 +128,11 @@ Al finalizar, `summary.py` genera en `OUTPUT_DIR/`:
 - `curves.json` — pares (epoch, loss) en bruto por si querés replotear
 - `{train,eval,test}_results.json` — métricas estándar de HF Trainer
 
+## Documentación
+
+- **[arquitectura.md](arquitectura.md)** — documento técnico completo: flujo de datos, arquitectura de las 3 ramas, pérdidas, tratamiento word↔subword, casos especiales y todas las decisiones de diseño.
+- **[CHANGES.md](CHANGES.md)** — historial de cambios de implementación con justificaciones.
+
 ## Masking
 
 **A partir de abril 2026** el MLM masking se restringe a **palabras fijadas** en el scanpath y usa **Whole-Word Masking** estricto:
