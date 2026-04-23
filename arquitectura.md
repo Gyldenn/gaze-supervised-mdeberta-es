@@ -370,9 +370,30 @@ Subword de        │   sí     │   no          │ ninguna
 
 ### 5.4 ¿Se reparten bien entre sí?
 
-- **L_mlm_standard y L_mlm_scanpath** operan sobre las **mismas posiciones** (por construcción del WWM-fijado: todos los enmascarados están en `fixated_word_ids`).
-- **L_fixprops** opera sobre **todas las palabras** (no solo las enmascaradas) — pero solo en el primer subword, así que hay exactamente 1 término por palabra. Tiene mucho más "ancho de banda" que las dos MLM, por eso `λ₂=0.3` (peso bajo).
-- **λ₁ = 0.5**: comparte el orden de magnitud con la estándar pero con un peso relativo menor, como en el paper original.
+#### Escala vs número de posiciones
+
+Una aclaración importante: **el número de posiciones que aportan a cada pérdida NO escala su valor numérico**. Todas las pérdidas usan reducción `mean`: `L = sum(term_i) / N`, donde `N` es el número de posiciones válidas. Más posiciones → estimador más estable, pero el valor esperado es el mismo.
+
+En la práctica, los valores iniciales típicos son:
+
+| Pérdida | Valor al init | Fuente de la magnitud |
+|---------|--------------|----------------------|
+| `L_mlm_standard` | ~12 | CrossEntropy sobre vocab 250k ≈ `ln(250k)` |
+| `L_mlm_scanpath` | ~18 | Similar, con ruido extra del GRU no entrenado |
+| `L_fixprops` (K=4) | ~30 | Suma de 4 MSE en canales log1p-normalizados |
+
+Las diferencias de magnitud vienen de:
+1. **CE vs MSE**: fórmulas y escalas distintas.
+2. **K canales sumados** en fixprops: si K=11 sería mayor; si K=1 sería menor.
+3. **Escala de los targets**: durations normalizadas con log1p viven en `[0, 7]`; un predictor random empieza cerca de 0, dando squared errors ~25 por canal.
+
+**No** es por "más palabras contribuyen" — `L_fixprops` no crece con el largo de la oración ni con el tamaño del batch.
+
+#### Balance entre pérdidas
+
+- **L_mlm_standard y L_mlm_scanpath** operan sobre las **mismas posiciones** (por construcción del WWM-fijado). Cualquier tendencia de una a dominar sobre la otra viene de la dinámica del GRU, no de diferencias de cobertura.
+- **L_fixprops** aporta en **todas las palabras** (no solo las enmascaradas) — pero como usa el primer subword nada más, hay exactamente 1 término por palabra. La razón de `λ₂=0.3` es compensar su **magnitud bruta** (K canales sumados), no su cobertura.
+- **λ₁ = 0.5** comparte orden de magnitud con la estándar; valor del paper.
 
 ---
 
@@ -449,7 +470,8 @@ Mecanismos de balance:
 2. **WWM fijado**: `L_mlm_scanpath` y `L_mlm_standard` operan sobre las MISMAS posiciones — no puede una ganar "cobertura" sobre la otra.
 3. **`fp_mask` en primer subword**: evita que fixprops explote a medida que las palabras se tokenizan en más piezas.
 4. **Normalización log1p**: medidas no acotadas (duraciones) se escalan al rango manejable ~[0, 7], evitando que dominen por magnitud.
-5. **Cabeza fixprop barata**: `Linear(768 → K)` tiene ~3k params vs `V=250k` de la MLM head. Aunque tuviera cobertura completa, no puede "llevarse" al encoder por fuerza bruta.
+5. **Reducción `mean`**: todas las pérdidas promedian sobre sus posiciones válidas (no suman). Cambios en el largo de la oración o el batch size no escalan las pérdidas.
+6. **Cabeza fixprop barata**: `Linear(768 → K)` tiene ~3k params vs `V=250k` de la MLM head. Aunque tuviera cobertura completa, no puede "llevarse" al encoder por fuerza bruta.
 
 ---
 
