@@ -1,5 +1,44 @@
 # Historial de cambios de implementación
 
+## 2026-04-23 — Fixprops: alineamiento word→subword "primer subword"
+
+### Qué cambió
+
+Antes, los targets de fixprops (FFD, TFD, FC, RR, etc.) se **replicaban a todos los subwords** de cada palabra — si "volvía" se tokenizaba en 2 piezas, ambas recibían el mismo target y ambas contribuían al MSE con términos separados.
+
+Ahora se usa la estrategia de **primer subword**: solo el primer subword de cada palabra recibe el target (`fp_mask=1`); los subwords de continuación quedan `fp_mask=0` y no contribuyen a la loss.
+
+### Motivación
+
+1. **Evitar el sesgo por longitud de palabra**. Con replicación, palabras con más subwords pesaban más en la loss — flexiones verbales complejas y palabras raras acumulan gradiente desproporcionado sin justificación semántica.
+2. **Un término de loss por palabra**. Matchea la granularidad natural de los targets (los measures del corpus son por palabra, no por subword).
+3. **Alineamiento con la práctica estándar**. Los pipelines HuggingFace para NER y tareas similares ignoran subwords de continuación por la misma razón. Hollenstein et al. (2019) también operan a nivel palabra (usan BiLSTM sobre GloVe, no BPE).
+
+### Archivo tocado
+
+- **`dataset.py`** `_process_item`: cambia el bucle que asigna `fp_tok`/`fp_mask` — solo toca `tok_positions[0]` en lugar de iterar sobre `tok_positions`.
+
+### Verificación empírica
+
+Sobre `val_tiny.json` (60 muestras):
+- Total palabras de contenido: 1169
+- Total posiciones con `fp_mask=1`: 1169
+- Cociente: **1.000 exacto** (antes era ~1.3-1.5, reflejando la tokenización subword)
+- 0 violaciones: nunca `fp_mask=1` en un subword que no sea el primero de su palabra.
+
+### Efectos esperados en entrenamiento
+
+1. **Menos señal total en bits** (menos términos por batch), pero **mejor calibrada**: cada palabra cuenta exactamente una vez.
+2. **El gradiente del MSE fluye solo por el primer subword** de cada palabra. El `last_hidden[primer_subword]` es típicamente el que captura el embedding "central" de la palabra en mDeBERTa (las continuaciones tienen información más lexical que contextual).
+3. **`λ_fixprops` puede necesitar reajuste**: la pérdida total es más chica porque hay menos términos. Si antes 0.3 funcionaba bien, ahora podría necesitar 0.5 o más para mantener el mismo peso relativo. Verificar empíricamente.
+
+### Alternativas descartadas
+
+- **Replicar a todos los subwords** (versión anterior): simple pero con sesgo por longitud.
+- **Pool subword→word antes del head**: más "correcto" semánticamente pero requiere scatter_mean en el forward. Más complejo, no se justifica sin evidencia de que opción B falla.
+
+---
+
 ## 2026-04-22 — Whole-Word Masking restringido a palabras fijadas
 
 ### Qué cambió

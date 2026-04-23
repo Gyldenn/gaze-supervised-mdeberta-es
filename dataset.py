@@ -181,15 +181,21 @@ class ScanpathMLMDataset(Dataset):
 
         seq_len_item = len(input_ids)
 
+        # Política de alineamiento word→subword para fixprops: solo el PRIMER
+        # subword de cada palabra recibe el target y contribuye a la loss. Los
+        # subwords de continuación quedan con fp_mask=0. Esto produce
+        # exactamente un término de loss por palabra, evita el sesgo por
+        # longitud de palabra que surge de replicar el target, y matchea la
+        # práctica estándar en NER con tokenizadores de subword.
         fp_tok = np.zeros((seq_len_item, self.num_fixprops), dtype=np.float32)
         fp_mask = np.zeros(seq_len_item, dtype=np.float32)
         if fp_word is not None:
             for wid, tok_positions in word_to_tokens.items():
                 if wid >= len(original_words):
                     continue
-                for tok_idx in tok_positions:
-                    fp_tok[tok_idx] = fp_word[wid]
-                    fp_mask[tok_idx] = 1.0
+                first_tok = tok_positions[0]
+                fp_tok[first_tok] = fp_word[wid]
+                fp_mask[first_tok] = 1.0
 
         # ── Scanpath a nivel token: solo palabras fijadas (exclude policy). ──
         # Las palabras no fijadas no entran al GRU.
