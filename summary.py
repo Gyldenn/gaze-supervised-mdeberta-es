@@ -16,73 +16,115 @@ import matplotlib.pyplot as plt
 
 
 def _extract_curves(log_history: list) -> dict:
-    """Pull (epoch, loss) pairs out of the HF Trainer log history."""
-    train_points = []   # (epoch, total_loss)
-    train_mlm_std = []  # (epoch, loss_mlm_standard)
-    train_mlm_sp = []   # (epoch, loss_mlm_scanpath)
-    train_fixprops = [] # (epoch, loss_fixprops)
-    val_points = []     # (epoch, eval_loss)
+    """Pull (epoch, loss) pairs out of the HF Trainer log history.
+
+    Devuelve curvas separadas para train y eval, y para cada módulo
+    (standard / scanpath / fixprops) cuando esté disponible.
+    """
+    curves = {
+        "train":           [],
+        "val":             [],
+        "train_mlm_std":   [],
+        "train_mlm_sp":    [],
+        "train_fixprops":  [],
+        "eval_mlm_std":    [],
+        "eval_mlm_sp":     [],
+        "eval_fixprops":   [],
+    }
 
     for entry in log_history:
         epoch = entry.get("epoch")
         if epoch is None:
             continue
-        if "eval_loss" in entry:
-            val_points.append((epoch, entry["eval_loss"]))
-        elif "loss" in entry:
-            train_points.append((epoch, entry["loss"]))
-            if "loss_mlm_standard" in entry:
-                train_mlm_std.append((epoch, entry["loss_mlm_standard"]))
-            if "loss_mlm_scanpath" in entry:
-                train_mlm_sp.append((epoch, entry["loss_mlm_scanpath"]))
-            if "loss_fixprops" in entry:
-                train_fixprops.append((epoch, entry["loss_fixprops"]))
 
-    return {
-        "train": train_points,
-        "val": val_points,
-        "train_mlm_std": train_mlm_std,
-        "train_mlm_sp": train_mlm_sp,
-        "train_fixprops": train_fixprops,
-    }
+        if "eval_loss" in entry:
+            curves["val"].append((epoch, entry["eval_loss"]))
+            # Componentes de eval (nombres: eval_loss_mlm_standard, etc.)
+            if "eval_loss_mlm_standard" in entry:
+                curves["eval_mlm_std"].append((epoch, entry["eval_loss_mlm_standard"]))
+            if "eval_loss_mlm_scanpath" in entry:
+                curves["eval_mlm_sp"].append((epoch, entry["eval_loss_mlm_scanpath"]))
+            if "eval_loss_fixprops" in entry:
+                curves["eval_fixprops"].append((epoch, entry["eval_loss_fixprops"]))
+        elif "loss" in entry:
+            curves["train"].append((epoch, entry["loss"]))
+            if "loss_mlm_standard" in entry:
+                curves["train_mlm_std"].append((epoch, entry["loss_mlm_standard"]))
+            if "loss_mlm_scanpath" in entry:
+                curves["train_mlm_sp"].append((epoch, entry["loss_mlm_scanpath"]))
+            if "loss_fixprops" in entry:
+                curves["train_fixprops"].append((epoch, entry["loss_fixprops"]))
+
+    return curves
 
 
 def _plot_curves(curves: dict, output_path: str) -> None:
-    """Train vs val loss across epochs (log scale)."""
-    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+    """Train/val total + per-component losses, todas en el mismo plot-set."""
+    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
 
-    # Panel 1: total train vs val
-    ax = axes[0]
+    # Panel (0,0): total train vs val
+    ax = axes[0, 0]
     if curves["train"]:
         xs, ys = zip(*curves["train"])
         ax.plot(xs, ys, label="Train (total)", marker="o", markersize=3, linewidth=1.5)
     if curves["val"]:
         xs, ys = zip(*curves["val"])
-        ax.plot(xs, ys, label="Validation", marker="s", markersize=5, linewidth=2)
-    ax.set_xlabel("Epoch")
-    ax.set_ylabel("Loss")
-    ax.set_title("Training / Validation Loss")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-    ax.set_yscale("log")
+        ax.plot(xs, ys, label="Validation (standard MLM)", marker="s", markersize=5, linewidth=2)
+    ax.set_xlabel("Epoch"); ax.set_ylabel("Loss")
+    ax.set_title("Total Train vs Validation")
+    ax.legend(); ax.grid(True, alpha=0.3); ax.set_yscale("log")
 
-    # Panel 2: componentes de pérdida (solo en train)
-    ax = axes[1]
-    has_components = False
-    for name, key in (("MLM standard", "train_mlm_std"),
-                      ("MLM scanpath", "train_mlm_sp"),
-                      ("Fixation properties", "train_fixprops")):
-        if curves[key]:
-            xs, ys = zip(*curves[key])
-            ax.plot(xs, ys, label=name, marker="o", markersize=3, linewidth=1.5)
-            has_components = True
-    if has_components:
-        ax.set_xlabel("Epoch")
-        ax.set_ylabel("Loss")
-        ax.set_title("Component Losses (train)")
-        ax.legend()
-        ax.grid(True, alpha=0.3)
-        ax.set_yscale("log")
+    # Panel (0,1): MLM standard — train vs eval
+    ax = axes[0, 1]
+    plotted = False
+    if curves["train_mlm_std"]:
+        xs, ys = zip(*curves["train_mlm_std"])
+        ax.plot(xs, ys, label="Train", marker="o", markersize=3, linewidth=1.5)
+        plotted = True
+    if curves["eval_mlm_std"]:
+        xs, ys = zip(*curves["eval_mlm_std"])
+        ax.plot(xs, ys, label="Eval", marker="s", markersize=5, linewidth=2)
+        plotted = True
+    if plotted:
+        ax.set_xlabel("Epoch"); ax.set_ylabel("Loss")
+        ax.set_title("L_mlm_standard"); ax.legend()
+        ax.grid(True, alpha=0.3); ax.set_yscale("log")
+    else:
+        ax.axis("off")
+
+    # Panel (1,0): MLM scanpath — train vs eval
+    ax = axes[1, 0]
+    plotted = False
+    if curves["train_mlm_sp"]:
+        xs, ys = zip(*curves["train_mlm_sp"])
+        ax.plot(xs, ys, label="Train", marker="o", markersize=3, linewidth=1.5)
+        plotted = True
+    if curves["eval_mlm_sp"]:
+        xs, ys = zip(*curves["eval_mlm_sp"])
+        ax.plot(xs, ys, label="Eval", marker="s", markersize=5, linewidth=2)
+        plotted = True
+    if plotted:
+        ax.set_xlabel("Epoch"); ax.set_ylabel("Loss")
+        ax.set_title("L_mlm_scanpath"); ax.legend()
+        ax.grid(True, alpha=0.3); ax.set_yscale("log")
+    else:
+        ax.axis("off")
+
+    # Panel (1,1): Fixprops — train vs eval
+    ax = axes[1, 1]
+    plotted = False
+    if curves["train_fixprops"]:
+        xs, ys = zip(*curves["train_fixprops"])
+        ax.plot(xs, ys, label="Train", marker="o", markersize=3, linewidth=1.5)
+        plotted = True
+    if curves["eval_fixprops"]:
+        xs, ys = zip(*curves["eval_fixprops"])
+        ax.plot(xs, ys, label="Eval", marker="s", markersize=5, linewidth=2)
+        plotted = True
+    if plotted:
+        ax.set_xlabel("Epoch"); ax.set_ylabel("Loss")
+        ax.set_title("L_fixprops"); ax.legend()
+        ax.grid(True, alpha=0.3); ax.set_yscale("log")
     else:
         ax.axis("off")
 

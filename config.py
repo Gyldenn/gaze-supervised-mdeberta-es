@@ -32,7 +32,10 @@ class GazeMLMConfig:
 
     # ── Model ────────────────────────────────────────────────────────
     model_name: str = "microsoft/mdeberta-v3-base"
-    mode: int = 1  # 1: MLM + scanpath branch. 2: + fixation-property head.
+    # mode 0: baseline MLM puro (sin scanpath, sin fixprops)
+    # mode 1: MLM + rama scanpath GRU
+    # mode 2: MLM + rama scanpath + cabeza fixprops
+    mode: int = 1
     gru_dropout: float = 0.1
     lambda_scanpath: float = 0.5      # λ₁: peso de L_mlm_scanpath
     lambda_fixprops: float = 0.3      # λ₂: peso de L_fixation_properties

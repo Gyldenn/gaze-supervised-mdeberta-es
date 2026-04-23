@@ -5,7 +5,7 @@ Differences from the default HF Trainer:
 - Handles scanpath-specific inputs (fixation_token_pos, scanpath_lengths,
   fixprop_targets, fixprop_mask) that are not in the model's HF arg-parser.
 - Computes component losses (standard MLM, scanpath MLM, fixation properties)
-  and logs each one separately.
+  separately in BOTH training and evaluation, logging each one individually.
 - Reports perplexity on the validation set (exp of the standard MLM loss).
 - Saves only the best-val-perplexity checkpoint.
 """
@@ -30,9 +30,15 @@ SCANPATH_KEYS = (
     "fixprop_mask",
 )
 
+COMPONENT_LOSS_NAMES = (
+    "loss_mlm_standard",
+    "loss_mlm_scanpath",
+    "loss_fixprops",
+)
+
 
 class GazeMLMTrainer(Trainer):
-    """Trainer for the two-branch gaze-supervised MLM model."""
+    """Trainer for the two-/three-branch gaze-supervised MLM model."""
 
     def _save_checkpoint(self, model, trial, metrics=None):
         """Only save the best-val checkpoint."""
@@ -70,8 +76,10 @@ class GazeMLMTrainer(Trainer):
                         os.path.join(output_dir, "trainer_state.json")
                     )
 
+    # ── Training loop: per-component logging ──────────────────────────────
+
     def compute_loss(self, model, inputs, return_outputs=False, **kwargs):
-        """Forward pass with scanpath inputs, log per-component losses."""
+        """Forward pass with scanpath inputs, accumulate per-component losses."""
         labels = inputs.pop("labels", None)
         sp_inputs = {k: inputs.pop(k, None) for k in SCANPATH_KEYS}
 
@@ -85,15 +93,12 @@ class GazeMLMTrainer(Trainer):
 
         loss = outputs.loss
 
-        # Log component losses. Use running sums so periodic logs show the average
-        # component losses across the logging interval.
+        # Running sums so each log step reports the mean component loss.
         try:
-            if getattr(outputs, "loss_mlm_standard", None) is not None:
-                self._log_running("loss_mlm_standard", outputs.loss_mlm_standard.detach())
-            if getattr(outputs, "loss_mlm_scanpath", None) is not None:
-                self._log_running("loss_mlm_scanpath", outputs.loss_mlm_scanpath.detach())
-            if getattr(outputs, "loss_fixprops", None) is not None:
-                self._log_running("loss_fixprops", outputs.loss_fixprops.detach())
+            for name in COMPONENT_LOSS_NAMES:
+                val = getattr(outputs, name, None)
+                if val is not None:
+                    self._track_running(name, val.detach())
         except Exception:
             pass
 
@@ -101,30 +106,37 @@ class GazeMLMTrainer(Trainer):
             return loss, outputs
         return loss
 
-    def _log_running(self, name: str, value: torch.Tensor):
-        if not hasattr(self, "_component_loss_sums"):
-            self._component_loss_sums = {}
-            self._component_loss_counts = {}
-        self._component_loss_sums[name] = (
-            self._component_loss_sums.get(name, 0.0) + float(value.item())
+    def _track_running(self, name: str, value: torch.Tensor):
+        if not hasattr(self, "_train_loss_sums"):
+            self._train_loss_sums = {}
+            self._train_loss_counts = {}
+        self._train_loss_sums[name] = (
+            self._train_loss_sums.get(name, 0.0) + float(value.item())
         )
-        self._component_loss_counts[name] = self._component_loss_counts.get(name, 0) + 1
+        self._train_loss_counts[name] = self._train_loss_counts.get(name, 0) + 1
 
     def log(self, logs: dict, *args, **kwargs):
-        """Inject component-loss averages on each logging step."""
-        if hasattr(self, "_component_loss_sums") and self._component_loss_sums:
-            for name, total in self._component_loss_sums.items():
-                count = max(1, self._component_loss_counts.get(name, 1))
+        """Inject component-loss averages on each training logging step."""
+        if hasattr(self, "_train_loss_sums") and self._train_loss_sums:
+            for name, total in self._train_loss_sums.items():
+                count = max(1, self._train_loss_counts.get(name, 1))
                 logs[name] = total / count
-            self._component_loss_sums = {}
-            self._component_loss_counts = {}
+            self._train_loss_sums = {}
+            self._train_loss_counts = {}
         return super().log(logs, *args, **kwargs)
 
+    # ── Evaluation loop: run ALL branches, track per-component eval losses ──
+
     def prediction_step(self, model, inputs, prediction_loss_only, ignore_keys=None):
-        """Evaluate only the standard branch (drop scanpath inputs)."""
+        """Evaluate all branches (standard + scanpath + fixprops if attached).
+
+        Returns outputs.loss_mlm_standard as the 'loss' metric so that
+        eval_loss and eval_perplexity keep their usual semantics (standard
+        MLM). Component losses are tracked via accumulators and surfaced in
+        the metrics dict by `evaluate()`.
+        """
         labels = inputs.pop("labels", None)
-        for k in SCANPATH_KEYS:
-            inputs.pop(k, None)
+        sp_inputs = {k: inputs.pop(k, None) for k in SCANPATH_KEYS}
 
         with torch.no_grad():
             outputs = model(
@@ -132,12 +144,31 @@ class GazeMLMTrainer(Trainer):
                 attention_mask=inputs.get("attention_mask"),
                 token_type_ids=inputs.get("token_type_ids"),
                 labels=labels,
+                **sp_inputs,
             )
 
-        loss = outputs.loss
+        # Acumular component losses para el promedio de la época
+        if not hasattr(self, "_eval_loss_sums"):
+            self._eval_loss_sums = {}
+            self._eval_loss_counts = {}
+        for name in COMPONENT_LOSS_NAMES:
+            val = getattr(outputs, name, None)
+            if val is not None:
+                self._eval_loss_sums[name] = (
+                    self._eval_loss_sums.get(name, 0.0) + float(val.detach().item())
+                )
+                self._eval_loss_counts[name] = (
+                    self._eval_loss_counts.get(name, 0) + 1
+                )
+
+        # La "loss" que HF usa para eval_loss/perplexity debe ser SOLO la estándar.
+        standard_loss = outputs.loss_mlm_standard
+        if standard_loss is None:
+            standard_loss = outputs.loss  # fallback por las dudas
+
         if prediction_loss_only:
-            return (loss, None, None)
-        return (loss, outputs.logits, labels)
+            return (standard_loss, None, None)
+        return (standard_loss, outputs.logits, labels)
 
     def evaluate(
         self,
@@ -145,16 +176,27 @@ class GazeMLMTrainer(Trainer):
         ignore_keys=None,
         metric_key_prefix: str = "eval",
     ):
-        """Default eval + add perplexity = exp(standard MLM loss)."""
+        """Default eval + perplexity + per-component eval losses."""
         metrics = super().evaluate(
             eval_dataset=eval_dataset,
             ignore_keys=ignore_keys,
             metric_key_prefix=metric_key_prefix,
         )
+
+        # Perplexity from the standard MLM loss (eval_loss)
         loss_key = f"{metric_key_prefix}_loss"
         if loss_key in metrics:
             try:
                 metrics[f"{metric_key_prefix}_perplexity"] = math.exp(metrics[loss_key])
             except OverflowError:
                 metrics[f"{metric_key_prefix}_perplexity"] = float("inf")
+
+        # Component-loss averages computed across the eval dataset
+        if hasattr(self, "_eval_loss_sums"):
+            for name, total in self._eval_loss_sums.items():
+                count = max(1, self._eval_loss_counts.get(name, 1))
+                metrics[f"{metric_key_prefix}_{name}"] = total / count
+            self._eval_loss_sums = {}
+            self._eval_loss_counts = {}
+
         return metrics

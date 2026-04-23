@@ -205,10 +205,11 @@ class GazeSupervisedMLMDeberta(DebertaV2PreTrainedModel):
             loss_mlm_standard = loss_fct(mlm_logits.view(-1, vocab_size), labels.view(-1))
             total_loss = loss_mlm_standard
 
-        # ── Scanpath MLM branch (training only, if sp_encoder attached) ──
+        # ── Scanpath MLM branch (runs in train+eval if sp_encoder attached) ──
+        # Corre también en eval para poder reportar L_mlm_scanpath en validación.
+        # El dropout del GRU se desactiva automáticamente cuando model.eval().
         use_sp = (
-            self.training
-            and self.sp_encoder is not None
+            self.sp_encoder is not None
             and fixation_token_pos is not None
             and scanpath_lengths is not None
         )
@@ -253,10 +254,9 @@ class GazeSupervisedMLMDeberta(DebertaV2PreTrainedModel):
                     # Sin targets válidos — rama scanpath no aporta este batch.
                     loss_mlm_scanpath = sp_logits.sum() * 0.0
 
-        # ── Fixation-property head (mode 2, training only) ──
+        # ── Fixation-property head (mode 2, runs in train+eval) ──
         use_fp = (
-            self.training
-            and self.mode == 2
+            self.mode == 2
             and self.fixprop_head is not None
             and fixprop_targets is not None
         )

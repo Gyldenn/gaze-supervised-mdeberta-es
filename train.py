@@ -108,7 +108,12 @@ def main():
         num_fixprops=num_fixprops,
         fixprop_weights=cfg.fixprop_weights,
     )
-    model.add_scanpath_module(dropout=cfg.gru_dropout)
+    # mode == 0: baseline MLM puro, sin scanpath ni fixprops
+    # mode == 1: MLM + rama scanpath
+    # mode == 2: MLM + rama scanpath + cabeza fixprops
+    if cfg.mode >= 1:
+        model.add_scanpath_module(dropout=cfg.gru_dropout)
+        logger.info(f"Mode {cfg.mode}: scanpath module attached")
     if cfg.mode == 2:
         model.add_fixprop_head()
         logger.info("Mode 2: fixation-property head added")
