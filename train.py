@@ -99,6 +99,8 @@ def main():
 
     logger.info(f"Loading base model: {cfg.model_name}")
     hf_config = AutoConfig.from_pretrained(cfg.model_name)
+    # Forzar fp32 — Trainer's fp16 grad-scaler requiere weights en fp32 al
+    # inicio (transformers nuevos cargan en fp16 por default y rompe).
     model = GazeSupervisedMLMDeberta.from_pretrained(
         cfg.model_name,
         config=hf_config,
@@ -107,6 +109,7 @@ def main():
         lambda_fixprops=cfg.lambda_fixprops,
         num_fixprops=num_fixprops,
         fixprop_weights=cfg.fixprop_weights,
+        torch_dtype=torch.float32,
     )
     # mode == 0: baseline MLM puro, sin scanpath ni fixprops
     # mode == 1: MLM + rama scanpath

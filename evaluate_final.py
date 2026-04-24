@@ -52,6 +52,7 @@ def load_as_baseline(
         exp_dir,
         config=config,
         mode=0,
+        torch_dtype=torch.float32,
     )
     # Aunque el checkpoint tenga sp_encoder/fixprop_head, al no llamar
     # add_scanpath_module ni add_fixprop_head esos keys quedan como

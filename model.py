@@ -23,6 +23,7 @@ selected measures are controlled via the dataset's `fixprops_used`.
 During inference, only the standard branch is used -- the scanpath encoder
 and fixation-property head can be discarded.
 """
+from dataclasses import dataclass
 from typing import Optional
 
 import torch
@@ -32,6 +33,18 @@ from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 from transformers import DebertaV2Model, DebertaV2PreTrainedModel
 from transformers.models.deberta_v2.modeling_deberta_v2 import DebertaV2OnlyMLMHead
 from transformers.modeling_outputs import MaskedLMOutput
+
+
+@dataclass
+class GazeMLMOutput(MaskedLMOutput):
+    """Extension of MaskedLMOutput with per-component losses.
+
+    Es necesario un dataclass propio porque MaskedLMOutput en transformers 5
+    no acepta setattr post-construcción de campos no declarados.
+    """
+    loss_mlm_standard: Optional[torch.Tensor] = None
+    loss_mlm_scanpath: Optional[torch.Tensor] = None
+    loss_fixprops: Optional[torch.Tensor] = None
 
 
 class ScanpathEncoder(nn.Module):
@@ -290,9 +303,10 @@ class GazeSupervisedMLMDeberta(DebertaV2PreTrainedModel):
             output = (mlm_logits,)
             return ((total_loss,) + output) if total_loss is not None else output
 
-        result = MaskedLMOutput(loss=total_loss, logits=mlm_logits)
-        # Attach component losses for logging
-        result.loss_mlm_standard = loss_mlm_standard
-        result.loss_mlm_scanpath = loss_mlm_scanpath
-        result.loss_fixprops = loss_fixprops
-        return result
+        return GazeMLMOutput(
+            loss=total_loss,
+            logits=mlm_logits,
+            loss_mlm_standard=loss_mlm_standard,
+            loss_mlm_scanpath=loss_mlm_scanpath,
+            loss_fixprops=loss_fixprops,
+        )
