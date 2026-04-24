@@ -114,6 +114,15 @@ if [ ! -f "$DATA_DIR/train.json" ] && [ ! -f "$DATA_DIR/train.json.gz" ]; then
     echo "[ERROR] No existe $DATA_DIR/train.json(.gz)" ; exit 1
 fi
 
+# --- Paso 0: preparar el set de evaluación final ---------------------------
+
+log_header "[step 0] Preparando $DATA_DIR/final_eval.json"
+python prepare_final_eval.py \
+    --source   "$DATA_DIR/test.json" \
+    --output   "$DATA_DIR/final_eval.json" \
+    --n_samples 1000 \
+    --seed     12345
+
 log_header "MASTER SCRIPT — 4 experimentos"
 echo "Host:        $(hostname)"
 echo "DATA_DIR:    $DATA_DIR"
@@ -170,8 +179,43 @@ for entry in "${EXPS[@]}"; do
     fi
 done
 
+# --- Paso final: comparación cross-experiment ------------------------------
+
+log_header "[step final] Comparación cross-experiment"
+echo "Cargando los 4 mejores modelos, descartando sp_encoder y fixprop_head,"
+echo "y evaluando sobre $DATA_DIR/final_eval.json con el mismo seed de masking."
+echo ""
+
+# Solo corremos la comparación si al menos 2 experimentos terminaron
+completed=()
+for entry in "${EXPS[@]}"; do
+    IFS='|' read -ra parts <<< "$entry"
+    name="${parts[0]}"
+    if [ -f "$RESULT_DIR/$name/model.safetensors" ]; then
+        completed+=("$name")
+    fi
+done
+
+if [ ${#completed[@]} -ge 2 ]; then
+    python evaluate_final.py \
+        --eval_file   "$DATA_DIR/final_eval.json" \
+        --result_dir  "$RESULT_DIR" \
+        --experiments "${completed[@]}" \
+        --model_name  "$MODEL_NAME" \
+        --batch_size  "$EVAL_BATCH_SIZE" \
+        --seed        "$SEED" \
+        2>&1 | tee "$LOG_DIR/final_comparison.log"
+    echo ""
+    echo "Resultados de comparación final:"
+    [ -f "$RESULT_DIR/final_comparison.txt" ] && cat "$RESULT_DIR/final_comparison.txt"
+else
+    echo "[skip] Solo ${#completed[@]} experimentos completados, "
+    echo "       se necesitan >=2 para hacer la comparación."
+fi
+
 echo ""
 echo "FIN — $(date '+%Y-%m-%d %H:%M:%S')"
-echo "Checkpoints en: $RESULT_DIR/"
-echo "Curvas: $RESULT_DIR/<exp>/training_curves.png"
-echo "Datos de loss: $RESULT_DIR/<exp>/curves.json"
+echo "Checkpoints:       $RESULT_DIR/<exp>/"
+echo "Curvas por exp:    $RESULT_DIR/<exp>/training_curves.png"
+echo "Datos de loss:     $RESULT_DIR/<exp>/curves.json"
+echo "Comparación final: $RESULT_DIR/final_comparison.{json,png,txt}"
