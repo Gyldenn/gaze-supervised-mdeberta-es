@@ -1,60 +1,69 @@
-# Gaze-Supervised mDeBERTa (Español)
+# Gaze supervision for Spanish masked language models
 
-Pre-entrenamiento self-supervised de `mDeBERTa-v3-base` sobre texto en español, con **supervisión adicional de scanpaths** de lectores reales obtenidos de un corpus de eye-tracking.
+Code for my undergraduate thesis in Data Science at the University of Buenos Aires (advisor: Bruno Bianchi, 2026).
 
-Adapta el método del paper *"Fine-Tuning Pre-Trained Language Models with Gaze Supervision"* (Deng et al., ACL 2024) a:
-- **Idioma español** (en vez de inglés).
-- **Objetivo MLM self-supervised** (en vez de fine-tuning en GLUE).
-- **Datos reales de scanpaths** de lectores humanos (en vez del scanpath sintético de Eyettention).
+**Question.** Do real human eye movements, recorded while people read, improve a Spanish language model when used as an auxiliary training signal, beyond what an auxiliary signal of the same shape but without human content gives?
 
-## Arquitectura
+**Approach.** Continued MLM pretraining of `microsoft/mdeberta-v3-base` on the [Cuentos](https://doi.org/10.1038/s41597-026-06798-z) eye-tracking corpus (Travi et al., 2026; 113 native Rioplatense Spanish readers). It adapts the scanpath branch of [Deng et al. (ACL 2024)](https://doi.org/10.18653/v1/2024.acl-short.21) in three ways: **recorded** scanpaths instead of model-generated ones, **self-supervised MLM** instead of supervised fine-tuning, and an extra branch that regresses per-word fixation measures. The auxiliary branches are dropped at inference, so the result is a plain mDeBERTa encoder.
 
 ```
-Tokens con 15% enmascarados (orden original)
+Tokens with 15% masked (original order)
            │
            ▼
       mDeBERTa-v3
            │
     last_hidden_state
-     ┌─────┴─────┐
-     │           │
-  Rama         Rama scanpath
-  estándar     (reordena por fijaciones → GRU → des-reordena)
-     │           │
-     ▼           ▼
-   MLM head    MLM head (compartida)
-     │           │
-     ▼           ▼
-  L_mlm_std   L_mlm_scanpath
+     ┌─────┴──────────────┐
+     │                    │
+  Standard            Scanpath branch
+  branch              (reorder by fixations → GRU → reorder back)
+     │                    │
+     ▼                    ▼
+   MLM head            MLM head (shared)
+     │                    │
+  L_mlm_std          L_mlm_scanpath
            │
            ▼
-   L = L_std + λ · L_scanpath   (+ λ₂ · L_fixprops en modo 2)
+   L = L_std + λ · L_scanpath   (+ λ₂ · L_fixprops in mode 2)
 ```
 
-Durante inferencia solo se usa la rama estándar → el modelo resultante es un `mDeBERTa` compatible con cualquier tarea downstream.
+## Main findings
 
-## Estructura del repo
+From the thesis. Each configuration was trained once (seed 42) and no significance tests were run, so differences are observations, not established effects.
+
+- **Sentiment improved with the scanpath branch.** With a frozen encoder, accuracy on InterTASS went from 0.448 (MLM-only baseline) to 0.497–0.536 for the human-scanpath models.
+- **A random control did about as well.** A model trained with random scanpaths of the same length distribution reached 0.510 on sentiment and beat the human-scanpath model on 3 of 5 tasks. The results are consistent with the gain coming from having an auxiliary branch, not from the human content of the signal.
+- **Probing found no gaze information in the encoder.** Layer-wise ridge probes for reading times (13 layers, 93k word–reader pairs) gave nearly the same R² for all 8 models, including those trained to predict fixation measures.
+- **The published checkpoint is not an MLM.** `mdeberta-v3-base` is pretrained with replaced-token detection; evaluated as an MLM its loss is ≈ 20 nats, worse than a uniform guess, so the MLM head is in practice trained from scratch.
+
+## What is in this repo
+
+The first version of the training code: model, dataset, masking collator and trainer. It does not yet include the evaluation code used in the thesis (downstream benchmark, reading-time probing, random-scanpath control, cross-lingual evaluation), the MLM-only baseline, or the final configuration of the seven experiments.
+
+Note on `data/`: these files use an early split stratified within each text. The thesis holds out whole texts instead (18 for training, 1 for validation, 1 for test).
+
+## Repository structure
 
 ```
 .
-├── config.py                  # GazeMLMConfig (hiperparámetros)
+├── config.py                  # GazeMLMConfig (hyperparameters)
 ├── dataset.py                 # ScanpathMLMDataset + MLM masking collator
-├── model.py                   # GazeSupervisedMLMDeberta + GRU scanpath
-├── trainer.py                 # HF Trainer extendido (losses, perplexity)
-├── train.py                   # entrypoint principal
-├── preprocess_scanpaths.py    # raw texts/+scanpaths/ → data/processed_scanpaths.json
+├── model.py                   # GazeSupervisedMLMDeberta + scanpath GRU
+├── trainer.py                 # Extended HF Trainer (per-branch losses, perplexity)
+├── train.py                   # Main entry point
+├── preprocess_scanpaths.py    # raw texts/ + scanpaths/ → data/processed_scanpaths.json
 ├── utils.py                   # seed, split_data, count_params
-├── summary.py                 # curvas de loss + summary.txt al finalizar
-├── run_train.sh               # entry point para correr en servidor SSH
+├── summary.py                 # Loss curves + summary.txt at the end of training
+├── run_train.sh               # Entry point for a remote (SSH) server
 ├── requirements.txt
 └── data/
-    ├── train.json             # 79,145 muestras
-    ├── val.json               #  9,885 muestras
-    ├── test.json              #  9,914 muestras
-    └── {train,val,test}_tiny.json   # 60 muestras c/u (smoke test)
+    ├── train.json             # 79,145 samples
+    ├── val.json               #  9,885 samples
+    ├── test.json              #  9,914 samples
+    └── {train,val,test}_tiny.json   # 60 samples each (smoke test)
 ```
 
-## Instalación
+## Installation
 
 ```bash
 python3 -m venv .venv
@@ -62,9 +71,9 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-## Uso
+## Usage
 
-### 1. Smoke test (2 épocas, dataset tiny — verifica que todo corre)
+### Smoke test (2 epochs on the tiny dataset)
 
 ```bash
 python train.py \
@@ -77,13 +86,13 @@ python train.py \
     --fp16 False
 ```
 
-### 2. Entrenamiento completo (dataset real)
+### Full training
 
 ```bash
 ./run_train.sh
 ```
 
-o directamente:
+or directly:
 
 ```bash
 python train.py \
@@ -99,50 +108,43 @@ python train.py \
     --fp16 True
 ```
 
-### 3. Lanzamiento en servidor SSH (no muere al desconectarse)
+On a remote server, so training survives a disconnect:
 
 ```bash
 mkdir -p logs
 nohup ./run_train.sh > logs/train.log 2>&1 &
-echo "PID: $!"
 tail -f logs/train.log
 ```
 
-Variables de entorno que podés sobreescribir:
+Environment variables you can override in `run_train.sh`:
 
 | Variable     | Default                         |
 |--------------|---------------------------------|
 | `DATA_DIR`   | `data`                          |
 | `OUTPUT_DIR` | `result/mlm_gaze`               |
 | `MODEL_NAME` | `microsoft/mdeberta-v3-base`    |
-| `MODE`       | `1` (2 = agrega fixation-prop head) |
+| `MODE`       | `1` (2 adds the fixation-property head) |
 | `SEED`       | `42`                            |
 
-## Salida del entrenamiento
-
-Al finalizar, `summary.py` genera en `OUTPUT_DIR/`:
-
-- `model.safetensors` — **mejor modelo** (menor perplexity en val, ya cargado al final)
-- `training_curves.png` — gráfico de **train / val loss** por época + componentes
-- `summary.txt` — configuración + métricas finales + ruta del mejor checkpoint
-- `curves.json` — pares (epoch, loss) en bruto por si querés replotear
-- `{train,eval,test}_results.json` — métricas estándar de HF Trainer
-
-## Modos de entrenamiento
+### Training modes
 
 - **Mode 1** (default): `L = L_mlm_std + 0.5 · L_mlm_scanpath`
-- **Mode 2**: agrega cabeza de propiedades de fijación (`num_fixations log1p` + `has_regression`)
+- **Mode 2**: adds a fixation-property head (`log1p(num_fixations)` + `has_regression`):
   `L = L_mlm_std + 0.5 · L_mlm_scanpath + 0.3 · L_fixprops`
 
-Activar con `--mode 2`.
+## Outputs
 
-## División de datos
+At the end of training, `summary.py` writes to `OUTPUT_DIR/`:
 
-`data/{train,val,test}.json` están estratificados por `text_name` (cada uno de los 20 textos del corpus aparece en las tres particiones en proporción 80/10/10, `seed=42`). Muestras, no sujetos — un mismo lector puede aparecer en train y test. Para una división por sujetos, ver `utils.split_data(stratify_field=...)`.
+- `model.safetensors`: the trained model
+- `training_curves.png`: train / validation loss per epoch, with per-branch components
+- `summary.txt`: configuration, final metrics and checkpoint path
+- `curves.json`: raw (epoch, loss) pairs
+- `{train,eval,test}_results.json`: standard HF Trainer metrics
 
-## Re-preprocesar desde datos crudos
+## Rebuilding `data/` from the raw corpus
 
-El repo incluye `data/*.json` ya preprocesados. Si querés regenerarlos desde los scanpaths crudos (no incluidos en este repo):
+The raw scanpaths are not included. With the Cuentos texts and scanpaths:
 
 ```bash
 python preprocess_scanpaths.py \
@@ -155,3 +157,9 @@ python utils.py \
     --output_dir    data/ \
     --stratify_field text_name
 ```
+
+## References
+
+- Deng, Prasse, Reich, Scheffer and Jäger (2024). Fine-tuning pre-trained language models with gaze supervision. *ACL (Short Papers)*.
+- Travi, Bianchi, Fernández Slezak and Kamienkowski (2026). Cuentos: A large-scale eye-tracking reading corpus on Spanish narrative texts. *Scientific Data*.
+- He, Gao and Chen (2023). DeBERTaV3. *ICLR*.
