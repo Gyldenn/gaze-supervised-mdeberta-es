@@ -32,7 +32,7 @@ Tokens with 15% masked (original order)
 From the thesis. Each configuration was trained once (seed 42) and no significance tests were run, so differences are observations, not established effects.
 
 - **Sentiment improved with the scanpath branch.** With a frozen encoder, accuracy on InterTASS went from 0.448 (MLM-only baseline) to 0.497–0.536 for the human-scanpath models.
-- **A random control did about as well.** A model trained with random scanpaths of the same length distribution reached 0.510 on sentiment and beat the human-scanpath model on 3 of 5 tasks. The results are consistent with the gain coming from having an auxiliary branch, not from the human content of the signal.
+- **A random control did about as well.** A model trained with random scanpaths of the same length distribution reached 0.510 on sentiment and showed no consistent difference from the human-scanpath model (higher on 3 of 5 tasks, lower on 2). The results are compatible with the gain coming from having an auxiliary branch, not from the human content of the signal.
 - **Probing found no gaze information in the encoder.** Layer-wise ridge probes for reading times (13 layers, 93k word–reader pairs) gave nearly the same R² for all 8 models, including those trained to predict fixation measures.
 - **The published checkpoint is not an MLM.** `mdeberta-v3-base` is pretrained with replaced-token detection; evaluated as an MLM its loss is ≈ 20 nats, worse than a uniform guess, so the MLM head is in practice trained from scratch.
 
