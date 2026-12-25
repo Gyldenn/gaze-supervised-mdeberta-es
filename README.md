@@ -27,15 +27,15 @@ The eye movements come from [Cuentos](https://doi.org/10.1038/s41597-026-06798-z
 - The **scanpath**: the words in the order the eyes landed on them, with repetitions when the reader went back.
 - The **fixation measures**: numbers for each word, such as how long the first fixation lasted (FFD), the total time spent on the word (TFD), how many fixations it got (FC) and how often the reader went back from it (RR). The corpus has eleven of these.
 
-The model has one encoder and up to three branches, each with its own loss:
+The model has one encoder and up to three branches. The **standard** one is plain MLM. The **scanpath** branch puts the word representations in the order they were read, runs a GRU over them, puts them back in text order and predicts the same masked words. The **measures** branch predicts the fixation measures of each word. Each branch has its own loss, and the total is a weighted sum:
 
 ```mermaid
 flowchart TD
-    A["Window of text read by one person<br/>15% of the words they fixated are masked"] --> B["mDeBERTa-v3-base encoder"]
-    B --> C["<b>Standard branch</b><br/>MLM head"]
-    B --> D["<b>Scanpath branch</b><br/>reorder by fixations, run a GRU,<br/>put back in text order, same MLM head"]
-    B --> E["<b>Measures branch</b><br/>predict the fixation measures<br/>of each word"]
-    C --> F["Weighted sum of the losses"]
+    A["Window of text<br/>15% of the fixated<br/>words are masked"] --> B["mDeBERTa encoder"]
+    B --> C["<b>Standard</b><br/>MLM head"]
+    B --> D["<b>Scanpath</b><br/>fixation order<br/>GRU<br/>text order<br/>same MLM head"]
+    B --> E["<b>Measures</b><br/>predict them for<br/>each word"]
+    C --> F["Total loss"]
     D --> F
     E --> F
 ```
