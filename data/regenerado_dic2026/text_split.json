@@ -1,0 +1,36 @@
+{
+  "group_field": "text_name",
+  "seed": 42,
+  "n_train_groups": 18,
+  "n_val_groups": 1,
+  "n_test_groups": 1,
+  "train_groups": [
+    "Ahora debería reírme, si no estuviera muerto",
+    "Buenos Aires",
+    "Cómo funciona caminar en la nieve",
+    "Cómo funcionan los bolsillos",
+    "Educar para escalar y bucear",
+    "El espejo",
+    "El golpe de gracia",
+    "Embarrar la magia",
+    "La canción que cantábamos todos los días",
+    "La de la Obsesión por la Patineta",
+    "La gallina degollada",
+    "La lluvia de fuego",
+    "La máscara de la Muerte Roja",
+    "La noche de los feos",
+    "La salud de los enfermos",
+    "Las fotografías",
+    "Rubí y el lago danzante",
+    "Una rosa para Emilia"
+  ],
+  "val_groups": [
+    "El almohadón de plumas"
+  ],
+  "test_groups": [
+    "Wakefield"
+  ],
+  "n_train_samples": 86100,
+  "n_val_samples": 6262,
+  "n_test_samples": 6582
+}

@@ -33,3 +33,10 @@ scratch/
 
 # Notebooks legacy (migrado a .py)
 *.ipynb
+
+# InterTASS tweets (downloaded by the scripts, not ours to redistribute)
+data/intertass_cache/
+data/probe_intertass.json
+
+# Packed experiment outputs
+exp89_resultados.tar.gz

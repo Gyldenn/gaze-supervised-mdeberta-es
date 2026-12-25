@@ -7,3 +7,6 @@ sentencepiece
 protobuf
 tqdm
 matplotlib
+datasets
+scikit-learn
+seqeval==1.2.2
